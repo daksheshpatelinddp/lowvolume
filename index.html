@@ -18,7 +18,7 @@ button{width:auto;padding:8px 12px}.wrap{overflow-x:auto}details{margin-bottom:8
 <input id="tgc" placeholder="Telegram chat id (optional)">
 <input id="risk" placeholder="Risk per trade, default 50">
 <button id="save">Save</button></details>
-<div style="margin:8px 0"><button id="tL">Live</button> <button id="tB">Backtest</button></div>
+<div style="margin:8px 0"><button id="tL">Live</button> <button id="tB">Backtest</button> <button id="tG">Log</button></div>
 <div id="live">
 <div id="hdr">starting…</div>
 <div class="wrap"><table><thead><tr><th>Stock</th><th>Side</th><th>Candle</th><th>Vol</th><th>Trigger</th><th>SL</th><th>Qty</th><th>LTP</th><th>Status</th></tr></thead>
@@ -30,13 +30,18 @@ button{width:auto;padding:8px 12px}.wrap{overflow-x:auto}details{margin-bottom:8
 <label>Candidates per side<input id="btop" type="number" value="10"></label>
 <label>Risk per trade (Rs)<input id="brisk" type="number" value="50"></label>
 <label>Max trades per day<input id="bmax" type="number" value="2"></label>
-<label>Last entry time<input id="blast" type="time" value="12:00"></label></div>
+<label>Last entry time<input id="blast" type="time" value="15:00"></label></div>
 <button id="brun">Run backtest</button> <button id="breload">Reload data</button>
 <div id="bstat" style="margin:8px 0;color:#9aa4b2"></div><div id="btout"></div>
 </div>
+<div id="lg" hidden>
+<button id="lcopy">Copy CSV</button> <button id="ldown">Download CSV</button> <button id="lclear">Clear</button>
+<div id="lmsg" style="margin:6px 0;color:#9aa4b2">Every setup and trigger the scanner finds is saved here with its time (IST).</div>
+<div class="wrap" style="max-height:70vh;overflow-y:auto"><table><thead><tr><th class="l">Date</th><th class="l">Time</th><th class="l">Stock</th><th>Side</th><th>Event</th><th>Candle</th><th>Vol</th><th>Trigger</th><th>SL</th><th>Qty</th></tr></thead><tbody id="logrows"></tbody></table></div>
+</div>
 <script>
 const LS = localStorage, $ = id => document.getElementById(id);
-const LAST_IDX = 23, POLL = 6000, TOPN = 10;       // candle idx 23 = 11:10 candle, closes 11:15
+const LAST_IDX = 74, POLL = 6000, TOPN = 10;       // setup candles allowed all day (idx 74 = 15:25 candle)
 const RISK = () => +(LS.risk || 50);
 ["api","tgt","tgc","risk"].forEach(k => $(k).value = LS[k] || "");
 $("save").onclick = () => { ["api","tgt","tgc","risk"].forEach(k => LS[k] = $(k).value.trim()); location.reload(); };
@@ -56,6 +61,14 @@ const secs = d => d.getUTCHours() * 3600 + d.getUTCMinutes() * 60 + d.getUTCSeco
 const label = j => { const m = 555 + 5 * j; return String(m / 60 | 0).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"); };
 const fresh = day => ({ day, stocks: {}, bias: null, cands: null, setups: {}, adv: 0, dec: 0, sent: {}, last: "-", err: "" });
 const dayStr = d => d.toISOString().slice(0, 10);
+const LOG = JSON.parse(LS.lvocLog || "[]");                       // saved on this phone, survives reloads and days
+function logRow(o) {
+  const d = istNow();
+  LOG.push({ day: dayStr(d), time: d.toISOString().slice(11, 19), sym: o.sym, side: o.side, ev: o.status === "TRIGGERED" ? "TRIGGERED" : "SETUP",
+    candle: o.candle, vol: o.vol, trigger: o.trigger, sl: o.sl, qty: o.qty, ltp: o.ltp });
+  if (LOG.length > 5000) LOG.splice(0, LOG.length - 5000);
+  LS.lvocLog = JSON.stringify(LOG);
+}
 async function getJSON(url) {
   const r = await fetch(url), x = await r.text();
   try { return JSON.parse(x); } catch (e) { throw new Error("HTTP " + r.status + " from " + url.slice(0, 60) + " -> " + x.replace(/\s+/g, " ").slice(0, 90)); }
@@ -109,7 +122,7 @@ function scan(i) {
     const status = hit ? "TRIGGERED" : "WAIT", qty = rng > 0 ? Math.floor(RISK() / rng) : 0;
     out[s] = { sym: s, side, candle: label(best), vol: b.v1 - b.v0, trigger: +trig.toFixed(2), sl: +sl.toFixed(2), qty, ltp: bars[i].c, status };
     const key = s + best + status;
-    if (!st.sent[key]) { st.sent[key] = 1; notify(`${status}: ${side} ${s}\ncandle ${label(best)} vol ${out[s].vol}\ntrigger ${trig} SL ${sl} qty ${qty}`); }
+    if (!st.sent[key]) { st.sent[key] = 1; logRow(out[s]); notify(`${status}: ${side} ${s}\ncandle ${label(best)} vol ${out[s].vol}\ntrigger ${trig} SL ${sl} qty ${qty}`); }
   }
   st.setups = out; st.skipped = skipped;
 }
@@ -123,7 +136,7 @@ function render() {
 
 async function poll() {
   const d = istNow(), t = secs(d), wd = d.getUTCDay();
-  if (wd === 0 || wd === 6 || t < -60 || t > 7800) { st.err = "outside scan window (9:14 to 11:25 IST, Mon-Fri)"; return; }
+  if (wd === 0 || wd === 6 || t < -60 || t > 22800) { st.err = "outside scan window (9:14 to 15:35 IST, Mon-Fri)"; return; }
   if (!LS.api) { st.err = "set Worker URL in Settings"; return; }
   const j = await getJSON(LS.api);
   if (!j.data) throw new Error(j.error || "NSE returned no data");
@@ -133,7 +146,7 @@ async function poll() {
 }
 function loop() {
   poll().catch(e => { st.err = e.message; }).finally(() => {
-    render();
+    render(); renderLog();
     const t = secs(istNow()), toClose = 300 - (((t % 300) + 300) % 300);
     setTimeout(loop, Math.max(500, Math.min(POLL, (toClose + 1) * 1000)));
   });
@@ -143,8 +156,8 @@ loop();
 // ================= BACKTEST (Yahoo 5-min, last ~60 days) =================
 const EXIT_SLOT = 71;                                   // 15:10 candle closes at 15:15
 const BT = { D: {}, loaded: false };
-const tab = t => { $("live").hidden = t !== "L"; $("bt").hidden = t !== "B"; };
-$("tL").onclick = () => tab("L"); $("tB").onclick = () => tab("B");
+const tab = t => { $("live").hidden = t !== "L"; $("bt").hidden = t !== "B"; $("lg").hidden = t !== "G"; };
+$("tL").onclick = () => tab("L"); $("tB").onclick = () => tab("B"); $("tG").onclick = () => tab("G");
 
 function parseYahoo(j) {
   const r = j.chart.result[0], ts = r.timestamp, q = r.indicators.quote[0], off = r.meta.gmtoffset || 19800;
@@ -226,7 +239,7 @@ function runBT(P) {
     const el = [];
     for (const s of syms) {
       const D = BT.D[s], m = D.days[day]; if (!m) continue;
-      let full = true; for (let k = 0; k <= LAST_IDX; k++) if (m[k] < 0) { full = false; break; }
+      let full = true; for (let k = 0; k <= 23; k++) if (m[k] < 0) { full = false; break; }
       const i0 = m[0]; if (!full || i0 < 1) continue;
       const prev = D.c[i0 - 1];
       el.push({ s, pc: (D.c[i0] - prev) / prev, up: D.c[i0] > D.o[i0], dn: D.c[i0] < D.o[i0] });
@@ -269,4 +282,14 @@ async function goBT(reload) {
   } catch (e) { $("bstat").textContent = "Error: " + e.message; }
 }
 $("brun").onclick = () => goBT(false); $("breload").onclick = () => goBT(true);
+
+// ================= LOG =================
+function renderLog() {
+  $("logrows").innerHTML = LOG.slice(-300).reverse().map(r => `<tr class="${r.ev === "TRIGGERED" ? "TRIGGERED" : ""}"><td class="l">${r.day.slice(5)}</td><td class="l">${r.time}</td><td class="l">${r.sym}</td><td class="${r.side}">${r.side}</td><td>${r.ev}</td><td>${r.candle}</td><td>${r.vol}</td><td>${r.trigger}</td><td>${r.sl}</td><td>${r.qty}</td></tr>`).join("");
+}
+const logCsv = () => "Date,Time,Stock,Side,Event,Candle,Volume,Trigger,SL,Qty,LTP\n" + LOG.map(r => [r.day, r.time, r.sym, r.side, r.ev, r.candle, r.vol, r.trigger, r.sl, r.qty, r.ltp].join(",")).join("\n");
+$("lcopy").onclick = async () => { try { await navigator.clipboard.writeText(logCsv()); $("lmsg").textContent = "Copied " + LOG.length + " rows"; } catch (e) { $("lmsg").textContent = "Copy failed, use Download CSV"; } };
+$("ldown").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([logCsv()], { type: "text/csv" })); a.download = "lvoc-log.csv"; a.click(); };
+$("lclear").onclick = () => { if (confirm("Delete all saved log rows?")) { LOG.length = 0; LS.lvocLog = "[]"; renderLog(); } };
+renderLog();
 </script></body></html>
