@@ -73,7 +73,7 @@ function update(rows, t) {
     let b = d.bars[i];
     if (!b) {
       if (d.bars[i - 1]) d.bars[i - 1].v1 = v;                  // close previous bar on first poll after boundary
-      b = d.bars[i] = { o: i === 0 ? r.open : p, h: p, l: p, c: p, v0: v, v1: v, partial: into > 20 };
+      b = d.bars[i] = { o: i === 0 ? (r.open || p) : p, h: p, l: p, c: p, v0: v, v1: v, partial: into > 20 };
     }
     b.c = p; b.v1 = v;
     b.h = Math.max(b.h, p, r.dayHigh > d.dh ? r.dayHigh : 0);
